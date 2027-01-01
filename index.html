@@ -47,7 +47,7 @@
     <!-- Selector dinámico de mes -->
     <div class="flex items-center space-x-3">
       <label for="select-mes" class="text-sm text-slate-300 font-medium">Seleccionar Mes:</label>
-      <select id="select-mes" onchange="actualizarTodo()" class="bg-slate-900 border border-slate-700 text-white text-sm rounded-md p-2 focus:ring-2 focus:ring-orange-500 outline-none min-w-[150px]">
+      <select id="select-mes" onchange="cambiarMesGeneral()" class="bg-slate-900 border border-slate-700 text-white text-sm rounded-md p-2 focus:ring-2 focus:ring-orange-500 outline-none min-w-[150px]">
         <!-- Se poblará dinámicamente -->
       </select>
     </div>
@@ -62,7 +62,13 @@
     </div>
 
     <!-- Selectores de Centrales -->
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+      <div>
+        <label for="select-mes-comp" class="block text-xs font-semibold text-slate-300 mb-1">Mes:</label>
+        <select id="select-mes-comp" onchange="actualizarGraficoComparativo()" class="w-full bg-slate-900 border border-slate-700 text-white text-xs rounded-md p-2 outline-none focus:border-slate-400">
+          <!-- Opciones dinámicas -->
+        </select>
+      </div>
       <div>
         <label for="select-solar" class="block text-xs font-semibold text-sky-400 mb-1">Central Solar:</label>
         <select id="select-solar" onchange="actualizarGraficoComparativo()" class="w-full bg-slate-900 border border-slate-700 text-white text-xs rounded-md p-2 outline-none focus:border-sky-500">
@@ -152,8 +158,25 @@
       });
 
       if (mesesOrdenados.length > 0) {
-        selectMes.value = mesesOrdenados[0];
+        // Abrir en el mes más reciente
+        selectMes.value = mesesOrdenados[mesesOrdenados.length - 1];
       }
+
+      // La comparativa tiene su propio filtro con los mismos meses
+      const selectMesComp = document.getElementById('select-mes-comp');
+      selectMesComp.innerHTML = selectMes.innerHTML;
+      selectMesComp.value = selectMes.value;
+    }
+
+    // Indica si una central registró generación en algún día
+    function tieneDatos(central) {
+      return Object.values(rawData.datos[central] || {}).some(vals => vals.some(v => v > 0.01));
+    }
+
+    // El mes general también mueve el de la comparativa; el de la comparativa solo cambia su gráfico
+    function cambiarMesGeneral() {
+      document.getElementById('select-mes-comp').value = document.getElementById('select-mes').value;
+      actualizarTodo();
     }
 
     // 3. Poblar selectores de centrales Solar vs Eólica
@@ -169,14 +192,14 @@
       rawData.centrales.forEach(central => {
         const optS = document.createElement('option');
         optS.value = central;
-        optS.textContent = central;
+        optS.textContent = central + (tieneDatos(central) ? '' : ' (sin datos)');
 
         const optE = document.createElement('option');
         optE.value = central;
-        optE.textContent = central;
+        optE.textContent = central + (tieneDatos(central) ? '' : ' (sin datos)');
 
         // C.S. / CS = central solar; C.E. / CE = central eólica
-        if (/C\.?S/i.test(central)) {
+        if (/\bC\.?S\b/i.test(central)) {
           selectSolar.appendChild(optS);
         } else {
           selectEolica.appendChild(optE);
@@ -189,6 +212,12 @@
       if (selectEolica.options.length === 0) {
         rawData.centrales.forEach(c => selectEolica.add(new Option(c, c)));
       }
+
+      // Empezar con una central que sí tenga datos
+      [selectSolar, selectEolica].forEach(sel => {
+        const conDatos = Array.from(sel.options).find(o => tieneDatos(o.value));
+        if (conDatos) sel.value = conDatos.value;
+      });
     }
 
     // 4. Función global de actualización
@@ -199,7 +228,7 @@
 
     // 5. Renderizar Gráfico Comparativo (Solar vs Eólica)
     function actualizarGraficoComparativo() {
-      const selectMes = document.getElementById('select-mes');
+      const selectMes = document.getElementById('select-mes-comp');
       const selectSolar = document.getElementById('select-solar');
       const selectEolica = document.getElementById('select-eolica');
 
@@ -242,6 +271,7 @@
             {
               label: `Solar: ${centralSolar}`,
               data: promSolar,
+              yAxisID: 'ySolar',
               borderColor: '#38bdf8',
               backgroundColor: 'rgba(56, 189, 248, 0.12)',
               borderWidth: 2.5,
@@ -252,6 +282,7 @@
             {
               label: `Eólica: ${centralEolica}`,
               data: promEolica,
+              yAxisID: 'yEolica',
               borderColor: '#a855f7',
               backgroundColor: 'rgba(168, 85, 247, 0.12)',
               borderWidth: 2.5,
@@ -281,11 +312,19 @@
               grid: { color: 'rgba(51, 65, 85, 0.3)' },
               ticks: { color: '#94a3b8', maxTicksLimit: 12 }
             },
-            y: {
+            ySolar: {
+              position: 'left',
               beginAtZero: true,
-              title: { display: true, text: 'Potencia Promedio (MW)', color: '#94a3b8' },
+              title: { display: true, text: 'Solar (MW)', color: '#38bdf8' },
               grid: { color: 'rgba(51, 65, 85, 0.4)' },
-              ticks: { color: '#94a3b8' }
+              ticks: { color: '#38bdf8' }
+            },
+            yEolica: {
+              position: 'right',
+              beginAtZero: true,
+              title: { display: true, text: 'Eólica (MW)', color: '#a855f7' },
+              grid: { drawOnChartArea: false },
+              ticks: { color: '#a855f7' }
             }
           }
         }
