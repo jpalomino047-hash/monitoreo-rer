@@ -27,8 +27,8 @@ def cargar_datos():
     col_fecha = df.columns[0]      # "Fecha"
     col_intervalo = df.columns[1]  # "Intervalo"
     
-    # Parsear Fecha de forma robusta soportando ISO (YYYY-MM-DD) y formato corto (DD/MM/YYYY)
-    fecha_dt = pd.to_datetime(df[col_fecha], format='mixed', dayfirst=True, errors='coerce')
+    # El histórico guarda las fechas como YYYY-MM-DD
+    fecha_dt = pd.to_datetime(df[col_fecha], format='%Y-%m-%d', errors='coerce')
     
     df['año'] = fecha_dt.dt.year
     df['mes_num'] = fecha_dt.dt.month

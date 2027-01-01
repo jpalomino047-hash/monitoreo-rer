@@ -1,127 +1,127 @@
+"""Descarga del COES los días que faltan en el histórico de generación RER.
+
+En cada ejecución compara el histórico con el calendario (desde FECHA_INICIO
+hasta ayer, hora de Perú) y descarga solo los días faltantes. Si el COES
+publica tarde o falla una descarga, el día se recupera en la siguiente ejecución.
+"""
+import io
 import os
-import requests
+import sys
+import time
+from datetime import date, datetime, timedelta, timezone
+
 import pandas as pd
-from datetime import datetime, timedelta
+import requests
 
 BASE_URL = "https://www.coes.org.pe/portal/browser/download?url=Post%20Operaci%C3%B3n%2FReportes%2FIEOD"
 CSV_FILE = "historico_generacion_rer.csv"
-TEMP_EXCEL = "temp_ieod.xlsx"
+HOJA = "GENERACION RER"
+FECHA_INICIO = date(2026, 1, 1)
+# Si el último día guardado tiene más de estos días de atraso, la tarea marca error.
+MAX_ATRASO_DIAS = 3
 
-def construir_url(fecha):
-    year = fecha.strftime("%Y")
-    month_num = fecha.strftime("%m")
-    day = fecha.strftime("%d")
-    
-    meses = {
-        "01": "01_Enero", "02": "02_Febrero", "03": "03_Marzo", "04": "04_Abril",
-        "05": "05_Mayo", "06": "06_Junio", "07": "07_Julio", "08": "08_Agosto",
-        "09": "09_Setiembre", "10": "10_Octubre", "11": "11_Noviembre", "12": "12_Diciembre"
-    }
-    mes_folder = meses.get(month_num, f"{month_num}_")
-    
-    url = f"{BASE_URL}%2F{year}%2F{mes_folder}%2F{day}%2FAnexoA_{day}{month_num}.xlsx"
-    return url
+# El COES usa "Setiembre"; se prueba también "Septiembre" por si lo cambia.
+MESES = {
+    1: ["01_Enero"], 2: ["02_Febrero"], 3: ["03_Marzo"], 4: ["04_Abril"],
+    5: ["05_Mayo"], 6: ["06_Junio"], 7: ["07_Julio"], 8: ["08_Agosto"],
+    9: ["09_Setiembre", "09_Septiembre"], 10: ["10_Octubre"],
+    11: ["11_Noviembre"], 12: ["12_Diciembre"],
+}
+INTERVALOS = [f"{m // 60:02d}:{m % 60:02d}" for m in range(30, 1441, 30)]
 
-def descargar_excel(url):
-    headers = {"User-Agent": "Mozilla/5.0"}
-    try:
-        res = requests.get(url, headers=headers, timeout=30)
-        if res.status_code == 200 and not res.content.startswith(b"<!DOCTYPE html") and not res.content.startswith(b"<html"):
-            with open(TEMP_EXCEL, "wb") as f:
-                f.write(res.content)
-            return True
-    except Exception as e:
-        print(f"⚠️ Error en la descarga HTTP: {e}")
-    return False
 
-def procesar_excel(fecha_obj):
-    try:
-        df_raw = pd.read_excel(TEMP_EXCEL, sheet_name="GENERACION RER", header=None, engine="openpyxl")
-    except Exception as e:
-        print(f"❌ Error al procesar la hoja 'GENERACION RER': {e}")
-        return None
-    
-    # Fila 7 (índice 6 en Pandas): Títulos de las centrales
-    row_headers = df_raw.iloc[6].values
-    
-    # Filtrar columnas que correspondan a centrales eólicas (C.E.) o solares (C.S.)
-    valid_cols = []
-    col_names = []
-    
-    for i, name in enumerate(row_headers):
-        if pd.notna(name):
-            name_str = str(name).strip()
-            if name_str.startswith(("C.E.", "CE ", "C.S.", "CS ")) or name_str in ["CE", "CS"]:
-                valid_cols.append(i)
-                col_names.append(name_str)
-                
-    if not valid_cols:
-        print("⚠️ No se encontraron columnas RER válidas (C.E. / C.S.) en la fila 7.")
-        return None
+def ayer_peru():
+    return (datetime.now(timezone.utc) - timedelta(hours=5)).date() - timedelta(days=1)
 
-    # Filas 8 a 55 (índices 7 a 54): 48 valores semihorarios
-    df_data = df_raw.iloc[7:55, valid_cols].copy()
-    df_data.columns = col_names
-    
-    # Generar intervalos semihorarios (00:30, 01:00, ..., 24:00)
-    intervalos = []
-    for h in range(1, 49):
-        minutos = h * 30
-        hrs = minutos // 60
-        mins = minutos % 60
-        intervalos.append(f"{hrs:02d}:{mins:02d}")
-        
-    fecha_str = fecha_obj.strftime("%d/%m/%Y")
-    
-    df_final = pd.DataFrame()
-    df_final["Fecha"] = [fecha_str] * 48
-    df_final["Intervalo"] = intervalos
-    
-    for col in col_names:
-        df_final[col] = pd.to_numeric(df_data[col], errors='coerce').values
-        
-    return df_final
 
-def actualizar_historico(df_nuevo):
-    if os.path.exists(CSV_FILE):
-        df_hist = pd.read_csv(CSV_FILE)
-        fecha_nueva = df_nuevo["Fecha"].iloc[0]
-        
-        # Evitar duplicar la fecha si ya existe
-        if "Fecha" in df_hist.columns and fecha_nueva in df_hist["Fecha"].values:
-            print(f"ℹ️ La fecha {fecha_nueva} ya existe en {CSV_FILE}. Omitiendo...")
-            return
-            
-        df_combinado = pd.concat([df_hist, df_nuevo], ignore_index=True)
-    else:
-        df_combinado = df_nuevo
-        
-    df_combinado.to_csv(CSV_FILE, index=False)
-    print(f"✅ Se agregaron exitosamente los datos del {df_nuevo['Fecha'].iloc[0]} al histórico.")
+def construir_urls(fecha):
+    return [
+        f"{BASE_URL}%2F{fecha:%Y}%2F{carpeta}%2F{fecha:%d}%2FAnexoA_{fecha:%d%m}.xlsx"
+        for carpeta in MESES[fecha.month]
+    ]
+
+
+def descargar_excel(fecha, intentos=2):
+    """Devuelve el contenido del Excel, o None si no está disponible."""
+    for url in construir_urls(fecha):
+        for intento in range(intentos):
+            try:
+                res = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+                # Un .xlsx real es un ZIP y empieza con "PK"; una página de error no.
+                if res.status_code == 200 and res.content.startswith(b"PK"):
+                    return res.content
+                break
+            except requests.RequestException as e:
+                print(f"  Error de conexión ({intento + 1}/{intentos}): {e}")
+                time.sleep(3)
+    return None
+
+
+def procesar_excel(contenido, fecha):
+    df_raw = pd.read_excel(io.BytesIO(contenido), sheet_name=HOJA, header=None, engine="openpyxl")
+
+    # Fila 7: nombres de las centrales. Filas 8 a 55: 48 valores cada 30 minutos.
+    columnas = {}
+    for i, nombre in enumerate(df_raw.iloc[6]):
+        nombre = str(nombre).strip() if pd.notna(nombre) else ""
+        if nombre.startswith(("C.E.", "CE ", "C.S.", "CS ")):
+            columnas.setdefault(nombre, i)
+    if not columnas:
+        raise ValueError("no se encontraron centrales C.E. / C.S. en la fila 7")
+
+    datos = df_raw.iloc[7:55]
+    if len(datos) != 48:
+        raise ValueError(f"se esperaban 48 intervalos y hay {len(datos)}")
+
+    df = pd.DataFrame({"Fecha": [fecha.isoformat()] * 48, "Intervalo": INTERVALOS})
+    for nombre, i in columnas.items():
+        df[nombre] = pd.to_numeric(datos[i], errors="coerce").values
+    if df.drop(columns=["Fecha", "Intervalo"]).abs().sum().sum() == 0:
+        raise ValueError("el archivo no tiene datos de generación")
+    return df
+
 
 def main():
-    # Definir rango de fechas para recuperar días pendientes en septiembre
-    fecha_inicio = datetime(2026, 1, 1)
-    fecha_fin = datetime.now() - timedelta(days=1)
-    
-    fecha_actual = fecha_inicio
-    while fecha_actual <= fecha_fin:
-        url = construir_url(fecha_actual)
-        str_f = fecha_actual.strftime('%d/%m/%Y')
-        print(f"\n--- Procesando fecha: {str_f} ---")
-        
-        if descargar_excel(url):
-            try:
-                df_nuevo = procesar_excel(fecha_actual)
-                if df_nuevo is not None:
-                    actualizar_historico(df_nuevo)
-            finally:
-                if os.path.exists(TEMP_EXCEL):
-                    os.remove(TEMP_EXCEL)
-        else:
-            print(f"❌ El archivo del {str_f} no está disponible o no se pudo descargar.")
-            
-        fecha_actual += timedelta(days=1)
+    historico = pd.read_csv(CSV_FILE) if os.path.exists(CSV_FILE) else None
+    existentes = set(historico["Fecha"]) if historico is not None else set()
+
+    ayer = ayer_peru()
+    dias = [FECHA_INICIO + timedelta(days=n) for n in range((ayer - FECHA_INICIO).days + 1)]
+    faltantes = [d for d in dias if d.isoformat() not in existentes]
+    print(f"Días por recuperar: {len(faltantes)}")
+
+    nuevos, fallidos = [], []
+    for d in faltantes:
+        contenido = descargar_excel(d)
+        if contenido is None:
+            print(f"{d}: no disponible en el COES")
+            fallidos.append(d)
+            continue
+        try:
+            nuevos.append(procesar_excel(contenido, d))
+            print(f"{d}: OK")
+        except Exception as e:
+            print(f"{d}: archivo no válido ({e})")
+            fallidos.append(d)
+
+    if nuevos:
+        partes = ([historico] if historico is not None else []) + nuevos
+        historico = pd.concat(partes, ignore_index=True)
+        historico = historico.sort_values(["Fecha", "Intervalo"], kind="stable")
+        historico.to_csv(CSV_FILE, index=False, encoding="utf-8")
+    print(f"Días agregados: {len(nuevos)}")
+
+    if fallidos:
+        print("::warning::No se pudieron obtener: " + ", ".join(map(str, fallidos)))
+    if historico is None:
+        print("::error::No hay ningún dato en el histórico")
+        return 1
+    ultimo = date.fromisoformat(historico["Fecha"].max())
+    if (ayer - ultimo).days > MAX_ATRASO_DIAS:
+        print(f"::error::El histórico está atrasado: el último día guardado es {ultimo}")
+        return 1
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -18,10 +18,10 @@ def csv_a_json():
     cols_reservadas = ["Fecha", "Intervalo"]
     centrales = [col for col in df.columns if col not in cols_reservadas]
 
-    # Parseo estricto de fechas (Maneja DD/MM/YYYY, YYYY-MM-DD y años con 2 dígitos)
+    # El histórico guarda las fechas como YYYY-MM-DD
     df["Fecha_Clean"] = df["Fecha"].astype(str).str.strip()
     df["Fecha_DT"] = pd.to_datetime(
-        df["Fecha_Clean"], format="mixed", dayfirst=True, errors="coerce"
+        df["Fecha_Clean"], format="%Y-%m-%d", errors="coerce"
     )
 
     # Eliminar filas con fecha no válida
