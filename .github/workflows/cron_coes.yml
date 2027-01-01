@@ -26,10 +26,15 @@ jobs:
         python -m pip install --upgrade pip
         pip install pandas openpyxl requests
 
-    - name: Ejecutar procesamiento diario
-      run: python script.py
+    - name: Descargar los días que faltan del COES
+      run: python extractor_coes.py
+
+    - name: Generar el JSON del tablero
+      if: always()
+      run: python generar_json.py
 
     - name: Guardar y subir cambios
+      if: always()
       run: |
         git config --global user.name "COES Bot"
         git config --global user.email "actions@github.com"

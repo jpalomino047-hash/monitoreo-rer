@@ -96,8 +96,8 @@
   <script>
     // Generación de 48 etiquetas de tiempo (00:30, 01:00, ..., 24:00)
     const etiquetas48 = Array.from({ length: 48 }, (_, i) => {
-      const hh = String(Math.floor(i / 2)).padStart(2, '0');
-      const mm = i % 2 === 0 ? '00' : '30';
+      const hh = String(Math.floor((i + 1) / 2)).padStart(2, '0');
+      const mm = i % 2 === 0 ? '30' : '00';
       return `${hh}:${mm}`;
     });
 
@@ -175,9 +175,8 @@
         optE.value = central;
         optE.textContent = central;
 
-        const cLower = central.toLowerCase();
-        
-        if (cLower.includes('solar') || cLower.includes('cs') || cLower.includes('rubi') || cLower.includes('inti') || cLower.includes('reparticion') || cLower.includes('majes')) {
+        // C.S. / CS = central solar; C.E. / CE = central eólica
+        if (/C\.?S/i.test(central)) {
           selectSolar.appendChild(optS);
         } else {
           selectEolica.appendChild(optE);
